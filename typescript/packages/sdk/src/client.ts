@@ -176,7 +176,7 @@ export class MeshlineClient extends ClientComponent {
             for (;;) {
                 const expires = Math.min(this.device?.expiresAt ?? 0, this.route?.expiresAt ?? 0);
                 if (expires <= this.clock.nowSeconds()) { this.#suspend(new AccountEstablishmentError('authorizationNotYetEffective', 'Authorization expired; explicit setup is required.')); return; }
-                await this.clock.delay(Math.min(2147483647, (expires - this.clock.nowSeconds()) * 1000), signal);
+                await this.clock.delay(Math.min(60_000, (expires - this.clock.nowSeconds()) * 1000), signal);
             }
         } catch (error) { if (!signal.aborted) { this.notifyBackgroundError({ operation: 'watch_authorization', error }); this.#suspend(error); } }
     }

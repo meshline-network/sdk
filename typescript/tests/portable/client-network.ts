@@ -86,13 +86,13 @@ export class PortableClientNetwork {
         if (method === 'message.delivery.status') return absent();
         throw new Error(`Unexpected client fixture method ${method}`);
     };
-    async open(seed = 91, path?: string, withSigner = true) {
+    async open(seed = 91, path?: string, withSigner = true, clock: sdk.RuntimeClock = this.clock) {
         const created = await this.options.createStore(path); const store = created.store; path = created.path; this.resources.push(store); await store.migrate();
         const key = new Uint8Array(32).fill(seed); const publicKey = sdk.accountPublicKey(key); const accountId = sdk.getAccountId('neo:860833102', publicKey);
         const signer: sdk.AccountSigner = { accountId, publicKey, sign: async input => { this.signatures.push(sdk.requireObject(sdk.parseJson(input))); await this.beforeSign?.(input); return sdk.signAccount(input, key, this.options.random); } };
         const protector: sdk.SecretProtector = { protect: async (bytes, purpose) => { const nonce = this.options.random.bytes(12); return sdk.concatBytes(nonce, sdk.encryptAes(key, nonce, bytes, sdk.encodeUtf8(purpose))); }, unprotect: async (bytes, purpose) => { await this.beforeUnprotect?.(); return sdk.decryptAes(key, bytes.slice(0, 12), bytes.slice(12), sdk.encodeUtf8(purpose)); } };
-        const pool = new sdk.RelayClientPool({ context, accountId, clock: this.clock, random: this.options.random, fetch: this.fetch }, this.registry); this.resources.push(pool);
-        const client = new sdk.MeshlineClient({ context, accountId, store, relayClients: pool, secretProtector: protector, ...(withSigner ? { accountSigner: signer } : {}), clock: this.clock, random: this.options.random }); this.resources.push(client); await client.initialize();
+        const pool = new sdk.RelayClientPool({ context, accountId, clock, random: this.options.random, fetch: this.fetch }, this.registry); this.resources.push(pool);
+        const client = new sdk.MeshlineClient({ context, accountId, store, relayClients: pool, secretProtector: protector, ...(withSigner ? { accountSigner: signer } : {}), clock, random: this.options.random }); this.resources.push(client); await client.initialize();
         return { client, store, pool, signer, path, async dispose() { await client.dispose(); await pool.dispose(); await store.dispose(); } };
     }
     async dispose(): Promise<void> { for (const resource of this.resources.reverse()) await resource.dispose(); }

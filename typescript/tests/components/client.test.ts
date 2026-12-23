@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { accountDeviceStateCodec, canonicalJson, certificateId, type ClientComponent } from '@meshline/sdk';
+import { accountDeviceStateCodec, canonicalJson, certificateId, systemClock, type ClientComponent, type RuntimeClock } from '@meshline/sdk';
 import { ClientNetwork } from '../support/client-network.js';
 import { context } from '../support/relay-fixture.js';
 const networks: ClientNetwork[] = []; afterEach(async () => { vi.restoreAllMocks(); for (const network of networks.splice(0)) await network.dispose(); });
@@ -20,6 +20,16 @@ test('client initialization does no network I/O, establishes authorization, owns
     await f.client.start(); expect(children(f.client).every(value => value.lifecycleState === 'running')).toBe(true);
     await f.client.stop(); expect(children(f.client).every(value => value.lifecycleState === 'stopped')).toBe(true); await f.client.dispose();
     expect(children(f.client).every(value => value.lifecycleState === 'disposed')).toBe(true); expect((await f.store.read([])).sets).toEqual([]); expect((await (await f.pool.get(f.a)).getDescriptor()).relayId).toBe(f.a);
+});
+
+test('the default system clock watches authorization without overflowing its 60 second delay limit', async () => {
+    const network = new ClientNetwork(); networks.push(network);
+    const clock: RuntimeClock = { nowSeconds: () => network.clock.wall, monotonicMilliseconds: () => network.clock.elapsed, delay: systemClock.delay };
+    const f = await network.open(91, undefined, true, clock);
+    await f.client.establishAccount({ relayId: network.relays[0]!.descriptor.relayId, certificateValiditySeconds: 7200, routeValiditySeconds: 3600 });
+    await f.client.start(); await new Promise(resolve => setTimeout(resolve, 25));
+    expect(f.client.lastBackgroundError).toBeUndefined(); expect(f.client.lifecycleState).toBe('running');
+    await f.client.stop(); await f.dispose();
 });
 
 test('failed startup rolls back all started children and a later authorized startup succeeds', async () => {
