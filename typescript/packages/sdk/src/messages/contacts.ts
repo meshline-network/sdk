@@ -419,6 +419,10 @@ export class MessageContacts {
         for (let index = 0; index < (sync.records?.length ?? 0); index++) {
             const source = sync.records![index]!; const previous = readContact(guards[index]!.value);
             if (previous && previous.record.updatedAt > source.updatedAt) continue;
+            // After outbox pruning a delayed echo of our own deletion can otherwise clear newer requests.
+            if (source.status === 'deleted' && previous?.record.status === 'deleted'
+                && entry.envelope.fromDeviceId === certificateId(this.host.device.certificate, this.host.context)
+                && contactRecordCodec.stringify(previous.record) === contactRecordCodec.stringify(source)) continue;
             let incoming: ContactGrant | undefined; let outgoing: ContactGrant | undefined; let added = false;
             if (source.grantFromContact) { const remote = await this.host.getState(source.grantFromContact, signal); incoming = pureValidation(() => this.#merge(previous?.record.grantFromContact, source.grantFromContact!, remote)); }
             if (source.grantToContact) { const verified = pureValidation(() => this.#verified(source.grantToContact!, own)); const supplemented = await this.#signGrant(verified, signal);

@@ -218,6 +218,23 @@ describe('Contact relationships and events', () => {
         } finally { spy.mockRestore(); }
     });
 
+    test.each([false, true])('a delayed local deletion preserves a later request (outbox pruned: %s)', async prune => {
+        const { a, b, network } = await fixture();
+        await a.messages.removeContact(b.accountId);
+        const snapshot = await a.store.read([{ collection: 'message_outbox' }]);
+        const row = snapshot.sets[0]![0]!;
+        const request = messageSendRequestCodec.decode(row.value.request!);
+        if (prune) await a.store.commit(snapshot.version, [{ kind: 'delete', collection: row.collection, key: row.key }]);
+        const pending = await a.messages.addContact(b.accountId);
+        network.timelines.set(a.accountId, [{ sequence: 0, sender: false,
+            delivery: { request, certificate: a.device.certificate, acceptedAt: request.envelope.createdAt } }]);
+
+        await a.messages.synchronize(network.descriptor.relayId);
+        expect((await a.store.read([{ collection: 'messages', key: a.accountId + '|' + request.envelope.messageId }])).sets[0]).toHaveLength(1);
+        expect(await a.messages.getContact(b.accountId)).toBeUndefined();
+        expect(await all(a.messages.getContactRequests())).toMatchObject([{ messageId: pending.messageId, direction: 'outgoing' }]);
+    });
+
     test('alias/removal persist and enqueue encrypted account synchronization atomically', async () => {
         const f = await fixture(); await connect(f); const { a, b, network } = f; await a.messages.stop();
         await a.messages.setContactAlias(b.accountId, '测试联系人'); expect((await a.messages.getContact(b.accountId))!.alias).toBe('测试联系人');

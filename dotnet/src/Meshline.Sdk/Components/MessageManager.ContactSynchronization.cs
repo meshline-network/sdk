@@ -165,6 +165,10 @@ sealed partial class MessageManager
                 if (record is not null && record.UpdatedAt.ToUnixTimeSeconds() > source.UpdatedAt) continue;
                 record ??= await GetOrCreateContactAsync(database, source.Account, token).ConfigureAwait(false);
                 var before = ToProtocolRecord(record).ToJson();
+                // An old local deletion can return after its outbox entry has been pruned.
+                // Reapplying it would clear requests made since that deletion.
+                if (source.Status == ContactRelationshipState.Deleted && message.SenderDeviceId == deviceManager.Local?.GetDeviceId(Context)
+                    && before == source.ToJson()) continue;
                 record.Alias = source.Alias;
                 record.State = source.Status;
                 record.UpdatedAt = DateTimeOffset.FromUnixTimeSeconds(source.UpdatedAt);
