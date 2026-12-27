@@ -18,7 +18,7 @@ import { updateStore } from '../storage/transaction.js';
 import { readSignedRequest, requestKey } from '../storage/signed-request.js';
 import { decryptMessage, type MessageDecryptor } from '../crypto/messages.js';
 import { equalBytes } from '../protocol/encoding.js';
-import { decodeOutbox, encodeOutbox, outboxKey, type MessageSendState, type OutboxEffects, type OutboxRecord } from './outbox.js';
+import { decodeOutbox, encodeOutbox, outboxKey, outboxStatus, type MessageSendState, type MessageSendStatus, type OutboxEffects, type OutboxRecord } from './outbox.js';
 import { snapshotReader, type MessageEffects, type RecordGuard } from './repository.js';
 
 export type ContactGrantState = 'unknown' | 'missing' | 'valid' | 'expired' | 'insufficientSignatures';
@@ -281,6 +281,23 @@ export class MessageContacts {
         const outgoing = await this.host.prepareSend(account, contactConsentCodec.encode(consent), grant, undefined, signal); const sync = await this.#sync(contact, signal);
         await this.#commit(this.#effect(guards, [put(contactKey(account), encodeContact(contact)), ...removeRequests(account)], [outgoing, sync]), signal);
         return this.#info(contact, consent.deviceState, remote);
+    }
+    async resendConsent(account: string, signal?: AbortSignal): Promise<MessageSendStatus> {
+        this.#checkAccount(account);
+        const guards = await this.#snapshot([contactKey(account), cachedDeviceStateKey(this.host.accountId)], signal);
+        const contact = readContact(guards[0]!.value);
+        if (contact?.record.status !== 'active') throw new ProtocolError('contact_required', 'Resending consent requires an active contact.');
+        const { grantFromContact, grantToContact } = this.#protocolRecord(contact);
+        if (grantFromContact?.grantee !== this.host.accountId || grantToContact?.grantee !== account)
+            throw new ProtocolError('contact_required', 'Resending consent requires both current contact grants.');
+        const own = state(guards[1]!.value);
+        if (!own) throw new ProtocolError('device_state_required', 'Current own device state is unavailable.');
+        const grant = this.#verified(grantToContact, own);
+        if (!grant.signatures[certificateId(this.host.device.certificate, this.host.context)])
+            throw new ProtocolError('invalid_signature', 'The local device has no current grant for this contact.');
+        const prepared = await this.host.prepareSend(account, contactConsentCodec.encode({ deviceState: own, grant }), grantFromContact, undefined, signal);
+        await this.#commit(this.#effect(guards, [], [prepared]), signal);
+        return outboxStatus(prepared.outbox);
     }
     async dismiss(account: string, signal?: AbortSignal): Promise<void> {
         this.#checkAccount(account); const key = contactRequestKey(account, 'incoming');

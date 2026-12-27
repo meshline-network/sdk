@@ -159,6 +159,30 @@ describe('Message delivery and history', () => {
 });
 
 describe('Contact relationships and events', () => {
+    test('explicitly resending consent completes a dismissed and reversed request without changing the active contact', async () => {
+        const { network, a, b } = await fixture(); await a.messages.start(); await b.messages.start();
+        const submitted = async (messageId: string) => vi.waitFor(() => expect(network.submissions.some(value => value.envelope.messageId === messageId)).toBe(true), { timeout: 5000 });
+        const first = await a.messages.addContact(b.accountId, 'hello'); await submitted(first.messageId);
+        await b.messages.synchronize(network.descriptor.relayId);
+        await b.messages.dismissContactRequest(a.accountId);
+        const reverse = await b.messages.addContact(a.accountId); await submitted(reverse.messageId);
+        await a.messages.synchronize(network.descriptor.relayId);
+
+        const before = await a.messages.setContactAlias(b.accountId, 'Friend');
+        expect(before.state).toBe('active');
+        expect(await b.messages.getContact(a.accountId)).toBeUndefined();
+        await expect(b.messages.resendContactConsent(a.accountId)).rejects.toMatchObject({ code: 'contact_required' });
+        expect(await all(b.messages.getContactRequests())).toMatchObject([{ messageId: reverse.messageId, direction: 'outgoing' }]);
+        const sent = await a.messages.resendContactConsent(b.accountId);
+        expect(sent.state).toBe('queued'); await submitted(sent.messageId);
+        expect(network.submissions.filter(value => value.envelope.from === a.accountId && value.envelope.to === b.accountId)
+            .map(value => value.envelope.messageId)).toEqual([first.messageId, sent.messageId]);
+        await b.messages.synchronize(network.descriptor.relayId);
+        expect(await b.messages.getContact(a.accountId)).toMatchObject({ state: 'active', grantFromContact: 'valid', grantToContact: 'valid' });
+        expect(await a.messages.getContact(b.accountId)).toEqual(before);
+        expect(await all(a.messages.getContactRequests())).toEqual([]); expect(await all(b.messages.getContactRequests())).toEqual([]);
+    });
+
     test('contact invitation, duplicate outgoing request, dismissal and queued request cancellation retain clear local state', async () => {
         const { a, b } = await fixture(); const invitation = await b.messages.createInvite(1730003000);
         const first = await a.messages.addContact(invitation, '通过邀请添加'); const duplicate = await a.messages.addContact(invitation, 'second note'); expect(duplicate.messageId).toBe(first.messageId);

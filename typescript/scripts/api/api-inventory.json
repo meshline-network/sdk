@@ -1,6 +1,6 @@
 {
   "source": "../../../dotnet/docs/api/coverage.json",
-  "sourceSha256": "567ebc41d48faa671c777f45872ca8b86f46ac607f290e06620c672b4280b9d1",
+  "sourceSha256": "c74112f4ec78ffbeed5c98548bcfd5af90235b72fb9762ae98ba16732df5fb30",
   "sdkBaseline": "f024be46d6ff288739d1555ef9e6607b914d571d",
   "note": "Symbol mappings are a worklist, not a feature-coverage or acceptance claim. Review overloads and behavioral requirements separately.",
   "symbols": [
@@ -2037,6 +2037,13 @@
     {
       "symbol": "M:Meshline.Components.MessageManager.RemoveContactAsync(System.String,System.Threading.CancellationToken)",
       "documentation": "../../../dotnet/docs/api/Meshline.Components.MessageManager.md#Meshline.Components.MessageManager.RemoveContactAsync(string,System.Threading.CancellationToken)",
+      "status": "mapped-requires-behavior-review",
+      "typescript": "../../packages/sdk/src/components/message.ts",
+      "notes": "Public encrypted message/contact workflows, snapshot readers, events, cancellation, outbox recovery and multi-device grant maintenance. MeshlineClient and group account-device synchronization use these engines."
+    },
+    {
+      "symbol": "M:Meshline.Components.MessageManager.ResendContactConsentAsync(System.String,System.Threading.CancellationToken)",
+      "documentation": "../../../dotnet/docs/api/Meshline.Components.MessageManager.md#Meshline.Components.MessageManager.ResendContactConsentAsync(string,System.Threading.CancellationToken)",
       "status": "mapped-requires-behavior-review",
       "typescript": "../../packages/sdk/src/components/message.ts",
       "notes": "Public encrypted message/contact workflows, snapshot readers, events, cancellation, outbox recovery and multi-device grant maintenance. MeshlineClient and group account-device synchronization use these engines."

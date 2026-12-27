@@ -153,24 +153,7 @@ public sealed class ContactTests
             await database.SaveChangesAsync(Token);
         }
         var incoming = await sender.Client.MessageManager.AddContactAsync(receiver.Account.AccountId, cancellationToken: Token);
-        MessageSendRequest sent;
-        await using (var database = sender.Database.Open())
-            sent = ProtocolModel.FromJson<MessageSendRequest>((await database.MessageOutbox.SingleAsync(value => value.MessageId == incoming.MessageId, Token)).RequestJson)!;
-        receiver.Relay.Handler = (request, _) => Task.FromResult(request.Method == "message.timeline.sync"
-            ? OfflineRelay.Json(new MessageTimelinePage
-            {
-                Items = long.Parse(RequestQuery.Parse(request)["after"]) < 0 ? [new MessageTimelineEntry
-                {
-                    Sequence = 0,
-                    Envelope = sent.Envelope,
-                    KeyBox = sent.RecipientBoxes[0],
-                    AcceptedAt = Clock.UtcNow.ToUnixTimeSeconds()
-                }] : [],
-                Certificates = [sender.Client.Device!],
-                HasMore = false
-            }) : receiver.Relay.Respond(request));
-
-        await receiver.Client.MessageManager.SynchronizeAsync(receiver.Relay.RelayId, Token);
+        await DeliverAsync(sender, receiver, incoming.MessageId!);
         await receiver.ReopenAsync();
 
         await using var verify = receiver.Database.Open();
@@ -178,6 +161,106 @@ public sealed class ContactTests
         Assert.Equal(ContactRelationshipState.Active, contact.State);
         Assert.Equal(state == MessageSendState.TargetAccepted ? contact.GrantToJson : null, contact.ConfirmedGrantToJson);
         Assert.Empty(await verify.ContactRequests.ToListAsync(Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Explicit_consent_resend_only_completes_a_waiting_request(bool waiting)
+    {
+        using var time = Clock.Use(new ManualClock());
+        await using var requester = new TestClient();
+        await using var accepter = new TestClient();
+        await requester.InitializeAsync();
+        await accepter.InitializeAsync();
+        requester.Relay.Devices[accepter.Account.AccountId] = accepter.Client.DeviceState!;
+        accepter.Relay.Devices[requester.Account.AccountId] = requester.Client.DeviceState!;
+        var peer = requester.Account.AccountId;
+        var manager = accepter.Client.MessageManager;
+        var request = await requester.Client.MessageManager.AddContactAsync(accepter.Account.AccountId, "hello", Token);
+        await DeliverAsync(requester, accepter, request.MessageId!);
+        await manager.AcceptContactRequestAsync(peer, Token);
+        var contact = await manager.SetAliasAsync(peer, "Friend", Token);
+
+        // The original acceptance did not arrive. A canceled request must not be silently restored.
+        if (!waiting) Assert.True(await requester.Client.MessageManager.CancelMessageAsync(request.MessageId!, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.AddContactAsync(peer, cancellationToken: Token));
+        var sent = await manager.ResendContactConsentAsync(peer, Token);
+
+        string issued;
+        await using (var database = accepter.Database.Open())
+        {
+            var record = await database.Contacts.SingleAsync(Token);
+            issued = record.GrantToJson!;
+            Assert.Equal("Friend", record.Alias);
+            Assert.Equal(contact.UpdatedAt, record.UpdatedAt);
+            Assert.False(await database.ContactRequests.AnyAsync(Token));
+            var row = await database.MessageOutbox.SingleAsync(value => value.MessageId == sent.MessageId, Token);
+            var delivery = ProtocolModel.FromJson<MessageSendRequest>(row.RequestJson)!;
+            Assert.True(delivery.Envelope.Notify);
+            Assert.Equal(record.GrantFromJson, Assert.IsType<ContactGrant>(delivery.Authorization).ToJson());
+        }
+
+        await DeliverAsync(accepter, requester, sent.MessageId);
+        await requester.ReopenAsync();
+        await using var verify = requester.Database.Open();
+        if (waiting)
+        {
+            var active = await verify.Contacts.SingleAsync(Token);
+            Assert.Equal(ContactRelationshipState.Active, active.State);
+            Assert.Equal(issued, active.GrantFromJson);
+            Assert.False(await verify.ContactRequests.AnyAsync(Token));
+        }
+        else
+        {
+            Assert.False(await verify.Contacts.AnyAsync(Token));
+            var pending = await verify.ContactRequests.SingleAsync(Token);
+            Assert.Equal(ContactRequestDirection.Incoming, pending.Direction);
+            Assert.Null(pending.Note);
+            Assert.Equal(issued, ProtocolModel.FromJson<ContactConsent>(pending.ConsentJson)!.Grant.ToJson());
+        }
+        Assert.Single(await verify.MessageOutbox.Where(row => row.Recipient == accepter.Account.AccountId).ToListAsync(Token));
+    }
+
+    static async Task DeliverAsync(TestClient from, TestClient to, string messageId)
+    {
+        MessageSendRequest sent;
+        await using (var database = from.Database.Open())
+            sent = ProtocolModel.FromJson<MessageSendRequest>((await database.MessageOutbox.SingleAsync(value => value.MessageId == messageId, Token)).RequestJson)!;
+        to.Relay.Handler = (request, _) => Task.FromResult(request.Method == "message.timeline.sync"
+            ? OfflineRelay.Json(new MessageTimelinePage
+            {
+                Items = long.Parse(RequestQuery.Parse(request)["after"]) < 0 ? [new MessageTimelineEntry
+                {
+                    Sequence = 0, Envelope = sent.Envelope, KeyBox = sent.RecipientBoxes[0],
+                    AcceptedAt = Clock.UtcNow.ToUnixTimeSeconds()
+                }] : [],
+                Certificates = [from.Client.Device!],
+                HasMore = false
+            }) : to.Relay.Respond(request));
+        await to.Client.MessageManager.SynchronizeAsync(to.Relay.RelayId, Token);
+    }
+
+    [Fact]
+    public async Task Resending_consent_requires_an_active_contact_with_current_grants()
+    {
+        using var time = Clock.Use(new ManualClock());
+        await using var fixture = new TestClient();
+        await fixture.InitializeAsync();
+        using var peer = new AccountSigner();
+        var manager = fixture.Client.MessageManager;
+        await Assert.ThrowsAsync<ArgumentException>(() => manager.ResendContactConsentAsync(fixture.Account.AccountId, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ResendContactConsentAsync(peer.AccountId, Token));
+
+        await ContactSetup.AcceptPeerAsync(fixture, peer, Token);
+        await using var database = fixture.Database.Open();
+        int before = await database.MessageOutbox.CountAsync(Token);
+        fixture.Relay.Clock.Advance(TimeSpan.FromHours(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ResendContactConsentAsync(peer.AccountId, Token));
+        Assert.Equal(before, await database.MessageOutbox.CountAsync(Token));
+        await manager.RemoveContactAsync(peer.AccountId, Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ResendContactConsentAsync(peer.AccountId, Token));
+        Assert.Null(await manager.GetContactAsync(peer.AccountId, Token));
     }
 
     [Fact]

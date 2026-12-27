@@ -281,6 +281,10 @@ export class MessageManager extends ClientComponent {
         return this.runOperation(scope => this.#writes.run(() => this.#contacts.add(copy, note, scope), scope), signal);
     }
     acceptContactRequest(account: string, signal?: AbortSignal): Promise<ContactInfo> { return this.runOperation(scope => this.#writes.run(() => this.#contacts.accept(account, scope), scope), signal); }
+    /** Queue the existing consent at the user's request. Delivery does not confirm a mutual relationship. */
+    resendContactConsent(account: string, signal?: AbortSignal): Promise<MessageSendStatus> {
+        return this.runOperation(scope => this.#writes.run(() => this.#contacts.resendConsent(account, scope), scope), signal);
+    }
     dismissContactRequest(account: string, signal?: AbortSignal): Promise<void> { return this.runOperation(scope => this.#contacts.dismiss(account, scope), signal); }
     getContacts(search?: string, signal?: AbortSignal): Promise<QueryReader<ContactInfo>> { return this.runOperation(scope => this.#contacts.list(search, scope), signal); }
     getContact(account: string, signal?: AbortSignal): Promise<ContactInfo | undefined> { return this.runOperation(scope => this.#contacts.get(account, scope), signal); }

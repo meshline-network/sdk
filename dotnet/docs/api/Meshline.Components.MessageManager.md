@@ -31,6 +31,7 @@
 - [`GetSyncStatusAsync(string, CancellationToken)`](#Meshline.Components.MessageManager.GetSyncStatusAsync%28string%2CSystem.Threading.CancellationToken%29)
 - [`ImportBackupAsync(IAsyncEnumerable<JsonElement>, CancellationToken)`](#Meshline.Components.MessageManager.ImportBackupAsync%28System.Collections.Generic.IAsyncEnumerable_System.Text.Json.JsonElement_%2CSystem.Threading.CancellationToken%29)
 - [`RemoveContactAsync(string, CancellationToken)`](#Meshline.Components.MessageManager.RemoveContactAsync%28string%2CSystem.Threading.CancellationToken%29)
+- [`ResendContactConsentAsync(string, CancellationToken)`](#Meshline.Components.MessageManager.ResendContactConsentAsync%28string%2CSystem.Threading.CancellationToken%29)
 - [`SendMessageAsync(string, DirectMessageDraft, CancellationToken)`](#Meshline.Components.MessageManager.SendMessageAsync%28string%2CMeshline.Models.Client.DirectMessageDraft%2CSystem.Threading.CancellationToken%29)
 - [`SetAliasAsync(string, string, CancellationToken)`](#Meshline.Components.MessageManager.SetAliasAsync%28string%2Cstring%2CSystem.Threading.CancellationToken%29)
 - [`SynchronizeAsync(string, CancellationToken)`](#Meshline.Components.MessageManager.SynchronizeAsync%28string%2CSystem.Threading.CancellationToken%29)
@@ -1118,6 +1119,84 @@ The device certificates used for the account synchronization message contain dup
 
 ### Remarks
 This updates local contact state and synchronizes the account's other devices\. It does not erase existing message history or retract already delivered grants or messages\.
+
+<a name='Meshline.Components.MessageManager.ResendContactConsentAsync(string,System.Threading.CancellationToken)'></a>
+
+## MessageManager\.ResendContactConsentAsync\(string, CancellationToken\) Method
+
+Queues another declaration of consent for an active contact using the existing grant\.
+
+```csharp
+public System.Threading.Tasks.Task<Meshline.Models.Client.MessageSendStatus> ResendContactConsentAsync(string accountId, System.Threading.CancellationToken cancellationToken=default(System.Threading.CancellationToken));
+```
+#### Parameters
+
+<a name='Meshline.Components.MessageManager.ResendContactConsentAsync(string,System.Threading.CancellationToken).accountId'></a>
+
+`accountId` [System\.String](https://learn.microsoft.com/en-us/dotnet/api/system.string 'System\.String')
+
+The contact's CAIP\-10 identifier\.
+
+<a name='Meshline.Components.MessageManager.ResendContactConsentAsync(string,System.Threading.CancellationToken).cancellationToken'></a>
+
+`cancellationToken` [System\.Threading\.CancellationToken](https://learn.microsoft.com/en-us/dotnet/api/system.threading.cancellationtoken 'System\.Threading\.CancellationToken')
+
+A token that can cancel the operation\.
+
+#### Returns
+[System\.Threading\.Tasks\.Task&lt;](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task-1 'System\.Threading\.Tasks\.Task\`1')[MessageSendStatus](Meshline.Models.Client.MessageSendStatus.md 'Meshline\.Models\.Client\.MessageSendStatus')[&gt;](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task-1 'System\.Threading\.Tasks\.Task\`1')<br>
+The local send status of the new declaration\.
+
+#### Exceptions
+
+[System\.InvalidOperationException](https://learn.microsoft.com/en-us/dotnet/api/system.invalidoperationexception 'System\.InvalidOperationException')<br>
+The SDK is not initialized, the contact is inactive, a required grant, route, key or device state is unavailable, or the relationship changed during preparation\.
+
+[System\.ArgumentException](https://learn.microsoft.com/en-us/dotnet/api/system.argumentexception 'System\.ArgumentException')<br>
+The account identifier is invalid, identifies the local account, or the stored grant violates protocol constraints\.
+
+[System\.UnauthorizedAccessException](https://learn.microsoft.com/en-us/dotnet/api/system.unauthorizedaccessexception 'System\.UnauthorizedAccessException')<br>
+The local device lacks current authorization\.
+
+[System\.OperationCanceledException](https://learn.microsoft.com/en-us/dotnet/api/system.operationcanceledexception 'System\.OperationCanceledException')<br>
+The caller cancels the operation or a component or relay lifetime ends\.
+
+[System\.TimeoutException](https://learn.microsoft.com/en-us/dotnet/api/system.timeoutexception 'System\.TimeoutException')<br>
+An SDK request deadline expires\. Data contains operation and timeoutSeconds; InnerException preserves the cancellation cause\.
+
+[System\.ObjectDisposedException](https://learn.microsoft.com/en-us/dotnet/api/system.objectdisposedexception 'System\.ObjectDisposedException')<br>
+This component, a required component, or the shared relay pool has been disposed\.
+
+[System\.Net\.Http\.HttpRequestException](https://learn.microsoft.com/en-us/dotnet/api/system.net.http.httprequestexception 'System\.Net\.Http\.HttpRequestException')<br>
+Relay discovery, authentication, or the HTTP request fails at the transport layer\.
+
+[RelayException](Meshline.Transport.RelayException.md 'Meshline\.Transport\.RelayException')<br>
+The relay rejects the operation with a structured protocol error that is not handled by this method\.
+
+[System\.IO\.InvalidDataException](https://learn.microsoft.com/en-us/dotnet/api/system.io.invaliddataexception 'System\.IO\.InvalidDataException')<br>
+Relay evidence or returned state is missing, inconsistent, or fails protocol validation\.
+
+[System\.Text\.Json\.JsonException](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonexception 'System\.Text\.Json\.JsonException')<br>
+A stored or received protocol document cannot be serialized or deserialized\.
+
+[System\.Text\.DecoderFallbackException](https://learn.microsoft.com/en-us/dotnet/api/system.text.decoderfallbackexception 'System\.Text\.DecoderFallbackException')<br>
+A relay response contains bytes that are not valid UTF\-8\.
+
+[Microsoft\.Data\.Sqlite\.SqliteException](https://learn.microsoft.com/en-us/dotnet/api/microsoft.data.sqlite.sqliteexception 'Microsoft\.Data\.Sqlite\.SqliteException')<br>
+The SQLite database cannot be opened or a database command fails, for example because the schema is not migrated or the file is locked\.
+
+[Microsoft\.EntityFrameworkCore\.DbUpdateException](https://learn.microsoft.com/en-us/dotnet/api/microsoft.entityframeworkcore.dbupdateexception 'Microsoft\.EntityFrameworkCore\.DbUpdateException')<br>
+Persisting local changes fails, including database constraint or optimistic\-concurrency failures\.
+
+[System\.Security\.Cryptography\.CryptographicException](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cryptographicexception 'System\.Security\.Cryptography\.CryptographicException')<br>
+The local device key cannot be validated against its certificate, or cryptographic signing or verification fails\.
+
+[System\.NotSupportedException](https://learn.microsoft.com/en-us/dotnet/api/system.notsupportedexception 'System\.NotSupportedException')<br>
+An account identifier uses an unsupported namespace\.
+
+### Remarks
+Call this only at the user's request, for example when the contact is still awaiting acceptance\.<br>
+This neither opens a new local request nor extends the grant\. Relay acceptance does not confirm the peer's relationship state\.
 
 <a name='Meshline.Components.MessageManager.SendMessageAsync(string,Meshline.Models.Client.DirectMessageDraft,System.Threading.CancellationToken)'></a>
 

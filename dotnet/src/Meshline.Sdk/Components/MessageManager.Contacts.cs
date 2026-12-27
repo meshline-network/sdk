@@ -218,6 +218,56 @@ sealed partial class MessageManager
     }
 
     /// <summary>
+    /// Queues another declaration of consent for an active contact using the existing grant.
+    /// </summary>
+    /// <param name="accountId">The contact's CAIP-10 identifier.</param>
+    /// <param name="cancellationToken">A token that can cancel the operation.</param>
+    /// <returns>The local send status of the new declaration.</returns>
+    /// <remarks>
+    /// Call this only at the user's request, for example when the contact is still awaiting acceptance.
+    /// This neither opens a new local request nor extends the grant. Relay acceptance does not confirm the peer's relationship state.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The SDK is not initialized, the contact is inactive, a required grant, route, key or device state is unavailable, or the relationship changed during preparation.</exception>
+    /// <exception cref="ArgumentException">The account identifier is invalid, identifies the local account, or the stored grant violates protocol constraints.</exception>
+    /// <exception cref="UnauthorizedAccessException">The local device lacks current authorization.</exception>
+    /// <inheritdoc cref="AcceptContactRequestAsync(string, CancellationToken)" path="/exception[not(@cref='T:System.InvalidOperationException' or @cref='T:System.ArgumentException' or @cref='T:System.UnauthorizedAccessException')]"/>
+    public async Task<MessageSendStatus> ResendContactConsentAsync(string accountId, CancellationToken cancellationToken = default)
+    {
+        EnsureInitialized();
+        using var operation = BeginOperation(ref cancellationToken);
+        CheckContactAccount(accountId);
+        ContactStateRecord? contact;
+        await using (var database = new MeshlineDbContext(databaseOptions))
+            contact = await database.Contacts.FindAsync([accountId], cancellationToken).ConfigureAwait(false);
+        if (contact is not { State: ContactRelationshipState.Active }
+            || ReadUnexpiredGrant(contact.GrantFromJson) is not { } incoming
+            || ReadUnexpiredGrant(contact.GrantToJson) is not { } outgoing)
+            throw new InvalidOperationException("Resending consent requires an active contact with both grants.");
+
+        await RefreshSendStateAsync(accountId, incoming, cancellationToken).ConfigureAwait(false);
+        MessageOutboxRecord result = null!;
+        await TransactAsync(async (database, notifications, token) =>
+        {
+            var current = await database.Contacts.FindAsync([accountId], token).ConfigureAwait(false);
+            if (current is not { State: ContactRelationshipState.Active } || current.UpdatedAt != contact.UpdatedAt
+                || current.GrantFromJson != contact.GrantFromJson || current.GrantToJson != contact.GrantToJson)
+                throw new InvalidOperationException("The contact changed while preparing consent.");
+
+            var own = await database.DeviceStates.FindAsync([Options.AccountId], token).ConfigureAwait(false);
+            var remote = await database.DeviceStates.FindAsync([accountId], token).ConfigureAwait(false);
+            if (own is null || remote is null) throw new InvalidOperationException("The contact or account device state is unavailable.");
+            var state = ProtocolModel.FromJson<AccountDeviceState>(own.DocumentJson)!;
+            var grant = ValidateGrant(outgoing, state, Context);
+            if (grant.Grantee != accountId || !grant.Signatures.ContainsKey(Certificate.GetDeviceId(Context)))
+                throw new InvalidOperationException("The local device has no current grant for this contact.");
+            var authorization = ValidateGrant(incoming, ProtocolModel.FromJson<AccountDeviceState>(remote.DocumentJson)!, Context);
+            var consent = new ContactConsent { DeviceState = state, Grant = grant };
+            result = await EnqueueAsync(database, notifications, accountId, consent, token, authorization).ConfigureAwait(false);
+        }, cancellationToken, contactAuthorization: true).ConfigureAwait(false);
+        return ToStatus(result);
+    }
+
+    /// <summary>
     /// Removes an incoming contact request from local storage if it exists.
     /// </summary>
     /// <param name="accountId">The account's CAIP-10 identifier.</param>
