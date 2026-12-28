@@ -279,6 +279,23 @@ describe('Contact relationships and events', () => {
 });
 
 describe('Contact authorization maintenance', () => {
+    test('accepting a pending request on another device clears the local request', async () => {
+        const { network, a, b } = await fixture();
+        const other = await network.client(22);
+        const changes: MessageEvents['contactRequestChanged'][] = [];
+        other.messages.on('contactRequestChanged', value => { changes.push(value); });
+        await a.messages.start();
+        const request = await a.messages.addContact(b.accountId);
+        await network.until(async () => (await a.messages.getSendStatus(request.messageId))?.state === 'targetAccepted');
+        await b.messages.start();
+        await other.messages.start();
+        await network.until(async () => (await all(b.messages.getContactRequests())).length === 1 && (await all(other.messages.getContactRequests())).length === 1);
+        await b.messages.acceptContactRequest(a.accountId);
+        await network.until(async () => Boolean(await other.messages.getContact(a.accountId)));
+        expect(await all(other.messages.getContactRequests())).toEqual([]);
+        expect(changes.map(value => value.kind)).toEqual(['added', 'removed']);
+    });
+
     test('new devices supplement contact grants but cannot infer the complete issuance history of another device', async () => {
         const f = await fixture(); await connect(f); const { network, a, b } = f; const oldId = certificateId(a.device.certificate, context);
         await expect(a.device.removeDevice(oldId)).rejects.toMatchObject({ code: 'contact_grant_at_risk' });

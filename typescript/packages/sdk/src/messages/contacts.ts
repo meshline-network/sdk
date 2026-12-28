@@ -432,7 +432,7 @@ export class MessageContacts {
                 record: { ...source,
                 ...(incoming ?? previous?.record.grantFromContact ? { grantFromContact: incoming ?? previous!.record.grantFromContact! } : {}),
                 ...(outgoing ?? previous?.record.grantToContact ? { grantToContact: outgoing ?? previous!.record.grantToContact! } : {}), ...(added ? { updatedAt: this.#nextTime(source.updatedAt) } : {}) } };
-            mutations.push(put(contactKey(source.account), encodeContact(current))); if (source.status === 'deleted') mutations.push(...removeRequests(source.account));
+            mutations.push(put(contactKey(source.account), encodeContact(current)), ...removeRequests(source.account));
             if (added) { prepared.push(await this.#sync(current, signal)); if (current.record.grantFromContact && outgoing) prepared.push(await this.host.prepareSend(source.account, contactGrantCodec.encode(outgoing), current.record.grantFromContact, undefined, signal)); }
         }
         if (sync.requestSnapshot) {

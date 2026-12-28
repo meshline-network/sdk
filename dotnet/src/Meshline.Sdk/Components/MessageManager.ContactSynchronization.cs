@@ -178,7 +178,6 @@ sealed partial class MessageManager
                     record.GrantToJson = null;
                     record.ConfirmedGrantToJson = null;
                     record.RequiredDeviceRevision = null;
-                    await ClearRequestsAsync(database, source.Account, notifications, token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -192,6 +191,7 @@ sealed partial class MessageManager
                             await EnqueueAsync(database, notifications, source.Account, item.To!, token, ProtocolModel.FromJson<ContactGrant>(incoming)).ConfigureAwait(false);
                     }
                 }
+                await ClearRequestsAsync(database, source.Account, notifications, token).ConfigureAwait(false);
                 if (before != ToProtocolRecord(record).ToJson())
                     NotifyContact(notifications, record, source.Status == ContactRelationshipState.Deleted ? ContactChangeKind.Deleted : ContactChangeKind.Relationship | ContactChangeKind.Alias | ContactChangeKind.Authorization);
             }
