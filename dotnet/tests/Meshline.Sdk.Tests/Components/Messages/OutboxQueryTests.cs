@@ -59,6 +59,43 @@ public sealed class OutboxQueryTests
     }
 
     [Fact]
+    public async Task Initialization_restores_legacy_direct_outbox_content_from_own_history()
+    {
+        using var time = Clock.Use(new ManualClock());
+        await using var fixture = new TestClient();
+        await fixture.InitializeAsync();
+        var self = fixture.Account.AccountId;
+        var sent = await fixture.Client.MessageManager.SendMessageAsync(self, Draft("before upgrade"), Token);
+        await using (var database = fixture.Database.Open())
+        {
+            var row = await database.MessageOutbox.SingleAsync(value => value.MessageId == sent.MessageId, Token);
+            var envelope = ProtocolModel.FromJson<MessageSendRequest>(row.RequestJson)!.Envelope;
+            database.Messages.Add(new()
+            {
+                Sender = self,
+                SenderDeviceId = envelope.FromDeviceId,
+                MessageId = row.MessageId,
+                Recipient = row.Recipient,
+                CreatedAt = row.CreatedAt,
+                PayloadType = "meshline.message.direct",
+                IsDirect = true,
+                PayloadJson = row.PayloadJson
+            });
+            row.PayloadJson = null;
+            await database.SaveChangesAsync(Token);
+        }
+
+        await fixture.ReopenAsync();
+        await using var reader = await fixture.Client.MessageManager.GetOutboxAsync(cancellationToken: Token);
+        var item = Assert.Single(await reader.ReadNextAsync(10, Token));
+        Assert.Equal("before upgrade", item.Message.Body!.Text);
+        Assert.Equivalent(sent, item.Status);
+        AssertSame(item, await fixture.Client.MessageManager.GetOutgoingMessageAsync(sent.MessageId, Token));
+        await using var check = fixture.Database.Open();
+        Assert.Equal(sent.MessageId, (await check.Messages.SingleAsync(Token)).MessageId);
+    }
+
+    [Fact]
     public async Task Filters_and_pages_direct_content_with_all_retained_states_in_creation_order()
     {
         using var time = Clock.Use(new ManualClock());

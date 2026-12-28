@@ -145,7 +145,7 @@ export class MessageManager extends ClientComponent {
     protected override async onInitialize(signal: AbortSignal): Promise<void> {
         this.#account.ensureInitialized(); this.#device.ensureInitialized(); await this.#store.initialize({ context: this.context.toString(), accountId: this.accountId }, signal);
         await this.#contacts.initializeNotificationBaselines(signal);
-        await this.#outbox.recover(signal);
+        await this.#outbox.recover(signal, ids => this.#repository.restoreOutboxContent(ids, signal));
         for (const row of (await this.#store.read([{ collection: 'message_timelines' }], signal)).sets[0]!)
             if (row.value.hasRetentionGap === true) this.#syncStatus.observeGap(row.key, false);
         this.#removeRouteListener?.(); this.#removeRouteListener = this.#account.on('accountChanged', value => { if (value.route) this.#observeRoute(value.route.relayId); });

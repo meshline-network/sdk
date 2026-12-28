@@ -54,6 +54,12 @@ public sealed partial class MessageManager(ClientOptions options, DatabaseOption
         await database.ContactRequests.Where(value => value.SendState == MessageSendState.Submitting).ExecuteUpdateAsync(set => set
             .SetProperty(value => value.SendState, MessageSendState.SubmissionUnknown), cancellationToken).ConfigureAwait(false);
         await PruneSendHistoryAsync(database, cancellationToken).ConfigureAwait(false);
+        // Before outbox content was stored separately, enqueue wrote the direct message to local history.
+        await database.MessageOutbox.Where(row => row.IsDirect && row.PayloadJson == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.PayloadJson, row => database.Messages
+                .Where(message => message.IsDirect && message.Sender == Options.AccountId && message.MessageId == row.MessageId
+                    && message.Recipient == row.Recipient && message.CreatedAt == row.CreatedAt)
+                .Select(message => message.PayloadJson).FirstOrDefault()), cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         foreach (var timeline in await database.AccountTimelines.AsNoTracking().Where(value => value.HasRetentionGap).ToListAsync(cancellationToken).ConfigureAwait(false))
             _syncStatus.ObserveGap(timeline.RelayId);

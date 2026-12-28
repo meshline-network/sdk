@@ -12,7 +12,7 @@ import { canonicalBytes, canonicalJson, parseJson, requireObject, requireSafeInt
 import { throwIfAborted, type RuntimeClock } from '../runtime/clock.js';
 import { requireBatchCount, type MeshlineStore, type QueryReader, type RecordKey, type RecordQuery, type StoredRecord, type StoreMutation, type StoreSnapshot, type StoreReadSnapshot } from '../storage/store.js';
 import { updateStore } from '../storage/transaction.js';
-import { encodeOutbox, outboxKey, updateWithOutboxRetention, type OutboxRecord } from './outbox.js';
+import { decodeOutbox, encodeOutbox, outboxKey, updateWithOutboxRetention, type OutboxRecord } from './outbox.js';
 import { historyIndex, historyQuery, historyReader, historySelection, validateHistoryRows, type HistoryRange } from '../models/history.js';
 
 export interface MessageKey { readonly sender: string; readonly messageId: string }
@@ -232,6 +232,26 @@ export class MessageRepository {
     async observeRelay(relayId: string, signal?: AbortSignal): Promise<void> {
         const key = timelineKey(relayId);
         await updateStore(this.options.store, [key], snapshot => ({ mutations: snapshot.sets[0]!.length ? [] : [{ kind: 'put', ...key, value: { sequence: -1, hasRetentionGap: false } }], result: undefined }), signal);
+    }
+    /** Older clients inserted direct sends into history at enqueue time without retaining content in the outbox. */
+    async restoreOutboxContent(ids: readonly string[], signal?: AbortSignal): Promise<void> {
+        const sender = this.options.accountId;
+        for (let offset = 0; offset < ids.length; offset += 32) {
+            const queries = ids.slice(offset, offset + 32).flatMap(messageId => [outboxKey(messageId), messageKey({ sender, messageId })]);
+            await updateStore(this.options.store, queries, snapshot => {
+                const mutations: StoreMutation[] = [];
+                for (let i = 0; i < snapshot.sets.length; i += 2) {
+                    const row = snapshot.sets[i]![0]; const history = snapshot.sets[i + 1]![0];
+                    if (!row || !history) continue;
+                    const outbox = decodeOutbox(row);
+                    if (!outbox.isDirect || outbox.payload) continue;
+                    const message = decodeMessage(history);
+                    if (message.payloadType !== 'meshline.message.direct' || !matchesEnvelope(message, outbox.request.envelope)) continue;
+                    mutations.push({ kind: 'put', ...outboxKey(row.key), value: { ...row.value, payload: message.payload! } });
+                }
+                return { mutations, result: undefined };
+            }, signal);
+        }
     }
     /** The caller provides state fingerprints captured before signing; unrelated store writes may be retried without signing again. */
     async enqueue(outbox: OutboxRecord, message: PreparedMessage | undefined, guards: readonly RecordGuard[], effects?: MessageEffects, signal?: AbortSignal): Promise<void> {
