@@ -218,6 +218,23 @@ describe('Contact relationships and events', () => {
         } finally { spy.mockRestore(); }
     });
 
+    test.each([false, true])('a delayed local deletion preserves a later request (outbox pruned: %s)', async prune => {
+        const { a, b, network } = await fixture();
+        await a.messages.removeContact(b.accountId);
+        const snapshot = await a.store.read([{ collection: 'message_outbox' }]);
+        const row = snapshot.sets[0]![0]!;
+        const request = messageSendRequestCodec.decode(row.value.request!);
+        if (prune) await a.store.commit(snapshot.version, [{ kind: 'delete', collection: row.collection, key: row.key }]);
+        const pending = await a.messages.addContact(b.accountId);
+        network.timelines.set(a.accountId, [{ sequence: 0, sender: false,
+            delivery: { request, certificate: a.device.certificate, acceptedAt: request.envelope.createdAt } }]);
+
+        await a.messages.synchronize(network.descriptor.relayId);
+        expect((await a.store.read([{ collection: 'messages', key: a.accountId + '|' + request.envelope.messageId }])).sets[0]).toHaveLength(1);
+        expect(await a.messages.getContact(b.accountId)).toBeUndefined();
+        expect(await all(a.messages.getContactRequests())).toMatchObject([{ messageId: pending.messageId, direction: 'outgoing' }]);
+    });
+
     test('alias/removal persist and enqueue encrypted account synchronization atomically', async () => {
         const f = await fixture(); await connect(f); const { a, b, network } = f; await a.messages.stop();
         await a.messages.setContactAlias(b.accountId, '测试联系人'); expect((await a.messages.getContact(b.accountId))!.alias).toBe('测试联系人');
@@ -262,6 +279,23 @@ describe('Contact relationships and events', () => {
 });
 
 describe('Contact authorization maintenance', () => {
+    test('accepting a pending request on another device clears the local request', async () => {
+        const { network, a, b } = await fixture();
+        const other = await network.client(22);
+        const changes: MessageEvents['contactRequestChanged'][] = [];
+        other.messages.on('contactRequestChanged', value => { changes.push(value); });
+        await a.messages.start();
+        const request = await a.messages.addContact(b.accountId);
+        await network.until(async () => (await a.messages.getSendStatus(request.messageId))?.state === 'targetAccepted');
+        await b.messages.start();
+        await other.messages.start();
+        await network.until(async () => (await all(b.messages.getContactRequests())).length === 1 && (await all(other.messages.getContactRequests())).length === 1);
+        await b.messages.acceptContactRequest(a.accountId);
+        await network.until(async () => Boolean(await other.messages.getContact(a.accountId)));
+        expect(await all(other.messages.getContactRequests())).toEqual([]);
+        expect(changes.map(value => value.kind)).toEqual(['added', 'removed']);
+    });
+
     test('new devices supplement contact grants but cannot infer the complete issuance history of another device', async () => {
         const f = await fixture(); await connect(f); const { network, a, b } = f; const oldId = certificateId(a.device.certificate, context);
         await expect(a.device.removeDevice(oldId)).rejects.toMatchObject({ code: 'contact_grant_at_risk' });

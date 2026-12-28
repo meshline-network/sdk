@@ -111,6 +111,59 @@ public sealed class MessageSynchronizationTests
             }, Token))!.Body!.Text);
     }
 
+    [Fact]
+    public async Task Contact_established_on_another_device_clears_the_local_request()
+    {
+        using var time = Clock.Use(new ManualClock());
+        await using var fixture = new TestClient();
+        await fixture.InitializeAsync();
+        using var peer = new AccountSigner();
+        fixture.Relay.AddPeer(peer);
+        var manager = fixture.Client.MessageManager;
+        await manager.AddContactAsync(peer.AccountId, cancellationToken: Token);
+
+        await using var database = new TestDatabase();
+        await database.MigrateAsync();
+        await using var pool = fixture.Relay.Pool(fixture.Account);
+        await using var second = new MeshlineClient(fixture.Relay.Options(fixture.Account), database.Options, pool, fixture.Protector, fixture.Account);
+        await second.InitializeAsync(Token);
+        await second.DeviceManager.CreateDeviceAsync(TimeSpan.FromDays(2), Token);
+        await second.DeviceManager.PublishDeviceStateAsync(fixture.Relay.RelayId, [fixture.Client.Device!, second.Device!],
+            options: new() { PreviousState = fixture.Client.DeviceState! }, cancellationToken: Token);
+        var record = new ContactRecord
+        {
+            Account = peer.AccountId,
+            Status = ContactRelationshipState.Active,
+            UpdatedAt = Clock.UtcNow.ToUnixTimeSeconds()
+        };
+        await second.MessageManager.SendPayloadAsync(fixture.Account.AccountId, new AccountContactSync { Records = [record] }, Token);
+        MessageSendRequest request;
+        await using (var db = database.Open())
+            request = ProtocolModel.FromJson<MessageSendRequest>((await db.MessageOutbox.SingleAsync(Token)).RequestJson)!;
+        var entry = new MessageTimelineEntry
+        {
+            Sequence = 0,
+            Envelope = request.Envelope,
+            KeyBox = request.RecipientBoxes.Single(box => box.DeviceId == fixture.Client.Device!.GetDeviceId(TestNetwork.Context)),
+            AcceptedAt = fixture.Relay.Clock.GetUtcNow().ToUnixTimeSeconds()
+        };
+        fixture.Relay.Handler = (http, _) => Task.FromResult(http.Method == "message.timeline.sync"
+            ? OfflineRelay.Json(new MessageTimelinePage
+            {
+                Items = ParseAfter(http) < 0 ? [entry] : [],
+                Certificates = [second.Device!],
+                HasMore = false
+            }) : fixture.Relay.Respond(http));
+
+        var changes = new List<ContactRequestChangedEventArgs>();
+        manager.ContactRequestChanged += (_, change) => changes.Add(change);
+        await manager.SynchronizeAsync(fixture.Relay.RelayId, Token);
+        Assert.NotNull(await manager.GetContactAsync(peer.AccountId, Token));
+        await using var pending = await manager.GetContactRequestsAsync(cancellationToken: Token);
+        Assert.Empty(await pending.ReadNextAsync(10, Token));
+        Assert.Equal(ContactRequestChangeKind.Removed, Assert.Single(changes).ChangeKind);
+    }
+
     [Theory]
     [InlineData("contacts", "success")]
     [InlineData("groups", "success")]

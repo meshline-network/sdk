@@ -136,6 +136,58 @@ public sealed class SendHistoryTests
         Assert.Equal(1000, await check.MessageOutbox.CountAsync(Token));
     }
 
+    [Theory]
+    [InlineData(999)]
+    [InlineData(1000)]
+    public async Task Delayed_local_contact_deletion_does_not_clear_a_later_request_after_pruning(int count)
+    {
+        using var time = Clock.Use(new ManualClock());
+        await using var fixture = new TestClient();
+        await fixture.InitializeAsync();
+        using var peer = new AccountSigner();
+        await ContactSetup.AcceptPeerAsync(fixture, peer, Token);
+        fixture.Relay.Clock.Advance(TimeSpan.FromSeconds(2));
+        await fixture.Client.MessageManager.RemoveContactAsync(peer.AccountId, Token);
+        MessageSendRequest sent;
+        await using (var database = fixture.Database.Open())
+        {
+            var row = await database.MessageOutbox.SingleAsync(value => value.Recipient == fixture.Account.AccountId && value.CreatedAt == Clock.UtcNow, Token);
+            sent = ProtocolModel.FromJson<MessageSendRequest>(row.RequestJson)!;
+            row.State = MessageSendState.TargetAccepted;
+            row.AcceptedAt = Clock.UtcNow;
+            for (int index = 0; index < count; index++)
+                database.MessageOutbox.Add(Record(fixture, Identifiers.CreateMessageId(), MessageSendState.Canceled, 1));
+            await database.SaveChangesAsync(Token);
+        }
+
+        fixture.Relay.Clock.Advance(TimeSpan.FromSeconds(2));
+        await fixture.ReopenAsync();
+        var manager = fixture.Client.MessageManager;
+        var request = await manager.AddContactAsync(peer.AccountId, cancellationToken: Token);
+        await using (var database = fixture.Database.Open())
+        {
+            Assert.Equal(count < 1000, await database.MessageOutbox.AnyAsync(row => row.MessageId == sent.Envelope.MessageId, Token));
+            Assert.Equal(request.MessageId, (await database.ContactRequests.SingleAsync(Token)).MessageId);
+        }
+        fixture.Relay.Handler = (rpc, _) => Task.FromResult(rpc.Method == "message.timeline.sync"
+            ? OfflineRelay.Json(new MessageTimelinePage
+            {
+                Items = long.Parse(RequestQuery.Parse(rpc)["after"]) < 0 ? [new MessageTimelineEntry
+                {
+                    Sequence = 0, Envelope = sent.Envelope, KeyBox = sent.RecipientBoxes[0],
+                    AcceptedAt = sent.Envelope.CreatedAt
+                }] : [],
+                Certificates = [fixture.Client.Device!],
+                HasMore = false
+            }) : fixture.Relay.Respond(rpc));
+
+        await manager.SynchronizeAsync(fixture.Relay.RelayId, Token);
+        await using var verify = fixture.Database.Open();
+        Assert.True(await verify.Messages.AnyAsync(row => row.MessageId == sent.Envelope.MessageId, Token));
+        Assert.Equal(ContactRelationshipState.Deleted, (await verify.Contacts.SingleAsync(Token)).State);
+        Assert.Equal(request.MessageId, (await verify.ContactRequests.SingleAsync(Token)).MessageId);
+    }
+
     static StoredMessageRecord History(TestClient fixture, string id) => new()
     {
         MessageId = id,
