@@ -58,8 +58,10 @@ public sealed class OutboxQueryTests
         }
     }
 
-    [Fact]
-    public async Task Initialization_restores_legacy_direct_outbox_content_from_own_history()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Initialization_restores_legacy_direct_content_only_from_matching_history(bool sameDevice)
     {
         using var time = Clock.Use(new ManualClock());
         await using var fixture = new TestClient();
@@ -73,7 +75,7 @@ public sealed class OutboxQueryTests
             database.Messages.Add(new()
             {
                 Sender = self,
-                SenderDeviceId = envelope.FromDeviceId,
+                SenderDeviceId = sameDevice ? envelope.FromDeviceId : "dev_AAAAAAAAAAAAAAAAAAAAAA",
                 MessageId = row.MessageId,
                 Recipient = row.Recipient,
                 CreatedAt = row.CreatedAt,
@@ -86,6 +88,12 @@ public sealed class OutboxQueryTests
         }
 
         await fixture.ReopenAsync();
+        if (!sameDevice)
+        {
+            await using var database = fixture.Database.Open();
+            Assert.Null((await database.MessageOutbox.SingleAsync(Token)).PayloadJson);
+            return;
+        }
         await using var reader = await fixture.Client.MessageManager.GetOutboxAsync(cancellationToken: Token);
         var item = Assert.Single(await reader.ReadNextAsync(10, Token));
         Assert.Equal("before upgrade", item.Message.Body!.Text);
