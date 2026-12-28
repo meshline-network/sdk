@@ -134,6 +134,25 @@ describe('Message delivery and history', () => {
         expect((await a.store.read([{ collection: 'message_outbox' }])).sets).toEqual(before.sets);
     });
 
+    test('initialization restores legacy direct outbox content from own history', async () => {
+        const { a, network } = await fixture(); await a.messages.start();
+        const sent = await a.messages.sendMessage(a.accountId, { body: { contentType: 'text/plain', text: 'before upgrade' } });
+        await network.until(async () => (await a.messages.getSendStatus(sent.messageId))?.state === 'targetAccepted'
+            && Boolean(await a.messages.getMessage({ sender: a.accountId, messageId: sent.messageId })));
+        await a.messages.stop();
+        const saved = await a.messages.getOutgoingMessage(sent.messageId);
+        const key = { collection: 'message_outbox', key: sent.messageId };
+        const rows = await a.store.read([key]);
+        const value = { ...rows.sets[0]![0]!.value }; delete value.payload;
+        await a.store.commit(rows.version, [{ kind: 'put', ...key, value }]);
+        await a.dispose();
+
+        const resumed = await network.client(21, a.path);
+        expect(await all(resumed.messages.getOutbox())).toEqual([saved]);
+        expect(await resumed.messages.getOutgoingMessage(sent.messageId)).toEqual(saved);
+        expect(await all(resumed.messages.getMessageHistory(a.accountId))).toHaveLength(1);
+    });
+
     test('uncertain encrypted sends recover after MessageManager/database restart without creating a new request', async () => {
         const { a, network } = await fixture(); network.loseResponse = true; await a.messages.start();
         const sent = await a.messages.sendMessage(a.accountId, { body: { contentType: 'text/plain', text: 'recover me' } });

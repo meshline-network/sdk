@@ -113,14 +113,18 @@ export class MessageOutbox {
     constructor(readonly store: MeshlineStore, readonly clock: RuntimeClock, readonly transport: OutboxTransport, readonly effects?: OutboxEffects,
         readonly changed?: (status: MessageSendStatus) => void) {}
 
-    async recover(signal?: AbortSignal): Promise<readonly OutboxChange[]> {
+    async recover(signal?: AbortSignal, restoreContent?: (ids: string[]) => Promise<void>): Promise<readonly OutboxChange[]> {
         const snapshot = await this.store.read([{ collection: 'message_outbox' }], signal); const changes: OutboxChange[] = [];
+        const missing: string[] = [];
         for (const row of snapshot.sets[0]!) {
-            if (decodeOutbox(row).state !== 'submitting') continue;
+            const record = decodeOutbox(row);
+            if (record.isDirect && !record.payload) missing.push(row.key);
+            if (record.state !== 'submitting') continue;
             const change = await this.#update(row.key, current => current.state === 'submitting' ? { ...current, state: 'submissionUnknown', nextAttemptAt: this.clock.nowSeconds() } : undefined, signal);
             if (change) changes.push(change);
         }
         await updateWithOutboxRetention(this.store, [], () => ({ mutations: [], result: undefined }), signal);
+        if (missing.length) await restoreContent?.(missing);
         return changes;
     }
     async get(messageId: string, signal?: AbortSignal): Promise<OutboxRecord | undefined> {
